@@ -7,6 +7,11 @@ from typing import Iterable
 import streamlit as st
 
 from portfolio_research_copilot.config import get_settings
+from portfolio_research_copilot.evaluation import (
+    DEFAULT_EVALUATION_CASES,
+    parse_evaluation_cases,
+    run_evaluation,
+)
 from portfolio_research_copilot.graph import run_rag_graph
 from portfolio_research_copilot.ingestion import ingest_documents
 from portfolio_research_copilot.vectorstore import (
@@ -71,6 +76,14 @@ def run_app() -> None:
         st.session_state.rag_error = None
     if "graph_state" not in st.session_state:
         st.session_state.graph_state = None
+    if "evaluation_input" not in st.session_state:
+        st.session_state.evaluation_input = DEFAULT_EVALUATION_CASES
+    if "evaluation_results" not in st.session_state:
+        st.session_state.evaluation_results = []
+    if "evaluation_summary" not in st.session_state:
+        st.session_state.evaluation_summary = None
+    if "evaluation_error" not in st.session_state:
+        st.session_state.evaluation_error = None
 
     st.title("Research Copilot")
     st.caption("MVP de asistencia para documentos con base lista para RAG, Pinecone y LangGraph.")
@@ -344,6 +357,77 @@ def run_app() -> None:
             st.write(f"Fallback activado: `{st.session_state.graph_state.get('should_fallback', False)}`")
             if st.session_state.graph_state.get("error"):
                 st.write(f"Error del grafo: `{st.session_state.graph_state.get('error')}`")
+
+        st.divider()
+        st.subheader("Evaluación")
+        st.caption("Formato: `pregunta | palabra_clave_1, palabra_clave_2` por línea.")
+        st.text_area(
+            "Casos de evaluación",
+            key="evaluation_input",
+            height=180,
+            placeholder="Pregunta | keyword1, keyword2",
+        )
+        eval_clicked = st.button("Ejecutar evaluación", use_container_width=True)
+        if eval_clicked:
+            try:
+                cases = parse_evaluation_cases(st.session_state.evaluation_input)
+                results, summary = run_evaluation(
+                    cases,
+                    settings=settings,
+                    baseline_top_k=5,
+                    retrieval_top_k=10,
+                    rerank_top_n=5,
+                )
+                st.session_state.evaluation_results = results
+                st.session_state.evaluation_summary = summary
+                st.session_state.evaluation_error = None
+            except Exception as exc:
+                st.session_state.evaluation_results = []
+                st.session_state.evaluation_summary = None
+                st.session_state.evaluation_error = str(exc)
+
+        if st.session_state.evaluation_error:
+            st.error(st.session_state.evaluation_error)
+
+        evaluation_summary = st.session_state.evaluation_summary
+        evaluation_results = st.session_state.evaluation_results
+        if evaluation_summary is not None:
+            st.metric("Casos evaluados", evaluation_summary.cases)
+            st.metric("Ganó reranker", evaluation_summary.reranked_wins)
+            st.metric("Promedio delta", f"{evaluation_summary.avg_delta:+.4f}")
+            st.write(f"Baseline wins: `{evaluation_summary.baseline_wins}`")
+            st.write(f"Empates: `{evaluation_summary.ties}`")
+            st.write(f"Score baseline: `{evaluation_summary.avg_baseline_score:.4f}`")
+            st.write(f"Score reranked: `{evaluation_summary.avg_reranked_score:.4f}`")
+
+        if evaluation_results:
+            rows = []
+            for result in evaluation_results:
+                rows.append(
+                    {
+                        "case": result.case.label,
+                        "question": result.case.question,
+                        "winner": result.winner,
+                        "delta": result.score_delta,
+                        "baseline_score": result.baseline.total_score,
+                        "reranked_score": result.reranked.total_score,
+                        "baseline_citations": result.baseline.citation_count,
+                        "reranked_citations": result.reranked.citation_count,
+                        "baseline_keyword_coverage": round(result.baseline.keyword_coverage, 4),
+                        "reranked_keyword_coverage": round(result.reranked.keyword_coverage, 4),
+                    }
+                )
+            st.dataframe(rows, use_container_width=True, hide_index=True)
+
+            with st.expander("Ver respuestas de la última evaluación", expanded=False):
+                for result in evaluation_results:
+                    st.markdown(f"**{result.case.label}** - {result.case.question}")
+                    st.write(f"Ganó: `{result.winner}` | Delta: `{result.score_delta:+.4f}`")
+                    st.write("Baseline:")
+                    st.write(result.baseline.answer.answer)
+                    st.write("Reranked:")
+                    st.write(result.reranked.answer.answer)
+                    st.divider()
 
         if pinecone_status.configured:
             st.success(
