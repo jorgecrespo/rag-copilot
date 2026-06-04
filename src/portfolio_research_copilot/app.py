@@ -8,6 +8,7 @@ import streamlit as st
 
 from portfolio_research_copilot.config import get_settings
 from portfolio_research_copilot.ingestion import ingest_documents
+from portfolio_research_copilot.rag import answer_question
 from portfolio_research_copilot.vectorstore import (
     build_pinecone_status,
     index_documents,
@@ -64,6 +65,10 @@ def run_app() -> None:
         st.session_state.retrieval_summary = None
     if "retrieval_error" not in st.session_state:
         st.session_state.retrieval_error = None
+    if "rag_answer" not in st.session_state:
+        st.session_state.rag_answer = None
+    if "rag_error" not in st.session_state:
+        st.session_state.rag_error = None
 
     st.title("Research Copilot")
     st.caption("MVP de asistencia para documentos con base lista para RAG, Pinecone y LangGraph.")
@@ -140,12 +145,58 @@ def run_app() -> None:
         prompt = st.chat_input("Preguntá algo sobre tus documentos")
         if prompt:
             st.session_state.messages.append({"role": "user", "content": prompt})
-            st.session_state.messages.append(
-                {
-                    "role": "assistant",
-                    "content": "Todavía no hay motor de respuestas conectado. En la próxima etapa vamos a sumar retrieval y contexto.",
-                }
-            )
+            st.session_state.rag_error = None
+            st.session_state.rag_answer = None
+            if not pinecone_status.configured:
+                st.session_state.rag_error = "Falta configurar PINECONE_API_KEY para responder con contexto."
+                st.session_state.messages.append(
+                    {
+                        "role": "assistant",
+                        "content": st.session_state.rag_error,
+                    }
+                )
+            else:
+                try:
+                    retrieved_chunks, retrieval_summary = retrieve_documents(
+                        prompt,
+                        pinecone_api_key=settings.pinecone_api_key,
+                        openai_api_key=settings.openai_api_key,
+                        index_name=settings.pinecone_index,
+                        namespace=settings.pinecone_namespace,
+                        embedding_model=settings.openai_embedding_model,
+                        top_k=5,
+                    )
+                    st.session_state.retrieval_results = retrieved_chunks
+                    st.session_state.retrieval_summary = retrieval_summary
+                    answer = answer_question(
+                        prompt,
+                        retrieved_chunks,
+                        openai_api_key=settings.openai_api_key,
+                        chat_model=settings.openai_chat_model,
+                    )
+                    st.session_state.rag_answer = answer
+                    assistant_message = answer.answer
+                    if answer.sources:
+                        source_lines = ["", "Fuentes:"]
+                        for source in answer.sources:
+                            source_lines.append(
+                                f"[{source.number}] {source.source_name} | página {source.page_number} | score {source.score:.4f}"
+                            )
+                        assistant_message = f"{answer.answer}\n\n" + "\n".join(source_lines)
+                    st.session_state.messages.append(
+                        {
+                            "role": "assistant",
+                            "content": assistant_message,
+                        }
+                    )
+                except Exception as exc:
+                    st.session_state.rag_error = str(exc)
+                    st.session_state.messages.append(
+                        {
+                            "role": "assistant",
+                            "content": f"No pude generar la respuesta: {exc}",
+                        }
+                    )
             st.rerun()
 
     with right:
@@ -236,6 +287,9 @@ def run_app() -> None:
         if st.session_state.retrieval_error:
             st.error(st.session_state.retrieval_error)
 
+        if st.session_state.rag_error:
+            st.error(st.session_state.rag_error)
+
         retrieval_summary = st.session_state.retrieval_summary
         if retrieval_summary is not None:
             st.metric("Resultados encontrados", retrieval_summary.matches_found)
@@ -251,6 +305,19 @@ def run_app() -> None:
                         f"- **Score:** `{result.score:.4f}` | **Fuente:** `{source_name}` | **Página:** `{page_number}`"
                     )
                     st.caption(result.text[:300] if result.text else "Sin texto recuperado.")
+
+        rag_answer = st.session_state.rag_answer
+        if rag_answer is not None:
+            st.divider()
+            st.subheader("Respuesta RAG")
+            st.write(rag_answer.answer)
+            if rag_answer.sources:
+                st.write("**Citas usadas**")
+                for source in rag_answer.sources:
+                    st.write(
+                        f"[{source.number}] {source.source_name} | página {source.page_number} | score {source.score:.4f}"
+                    )
+            st.caption(f"Modelo: {rag_answer.model}")
 
         if pinecone_status.configured:
             st.success(
