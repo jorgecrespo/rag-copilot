@@ -1,0 +1,146 @@
+"""LangGraph orchestration for the RAG flow."""
+
+from __future__ import annotations
+
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from portfolio_research_copilot.config import Settings
+from portfolio_research_copilot.rag import RagAnswer, answer_question
+from portfolio_research_copilot.vectorstore import (
+    RetrievedChunk,
+    RetrievalSummary,
+    retrieve_documents,
+)
+
+
+class RagGraphState(TypedDict, total=False):
+    question: str
+    retrieved_chunks: list[RetrievedChunk]
+    retrieval_summary: RetrievalSummary | None
+    answer: RagAnswer | None
+    error: str | None
+    should_fallback: bool
+
+
+def _retrieve_node(state: RagGraphState, settings: Settings, top_k: int) -> RagGraphState:
+    question = state.get("question", "").strip()
+    if not question:
+        return {
+            **state,
+            "retrieved_chunks": [],
+            "retrieval_summary": None,
+            "answer": None,
+            "error": "La pregunta no puede estar vacía.",
+            "should_fallback": True,
+        }
+
+    try:
+        retrieved_chunks, retrieval_summary = retrieve_documents(
+            question,
+            pinecone_api_key=settings.pinecone_api_key,
+            openai_api_key=settings.openai_api_key,
+            index_name=settings.pinecone_index,
+            namespace=settings.pinecone_namespace,
+            embedding_model=settings.openai_embedding_model,
+            top_k=top_k,
+        )
+    except Exception as exc:
+        return {
+            **state,
+            "retrieved_chunks": [],
+            "retrieval_summary": None,
+            "answer": None,
+            "error": str(exc),
+            "should_fallback": True,
+        }
+
+    return {
+        **state,
+        "retrieved_chunks": retrieved_chunks,
+        "retrieval_summary": retrieval_summary,
+        "answer": None,
+        "error": None,
+        "should_fallback": len(retrieved_chunks) == 0,
+    }
+
+
+def _generate_node(state: RagGraphState, settings: Settings) -> RagGraphState:
+    question = state.get("question", "")
+    retrieved_chunks = state.get("retrieved_chunks", [])
+    try:
+        answer = answer_question(
+            question,
+            retrieved_chunks,
+            openai_api_key=settings.openai_api_key,
+            chat_model=settings.openai_chat_model,
+        )
+    except Exception as exc:
+        return {
+            **state,
+            "answer": None,
+            "error": str(exc),
+            "should_fallback": True,
+        }
+
+    return {
+        **state,
+        "answer": answer,
+        "error": None,
+        "should_fallback": False,
+    }
+
+
+def _fallback_node(state: RagGraphState, settings: Settings) -> RagGraphState:
+    question = state.get("question", "")
+    answer = answer_question(
+        question,
+        [],
+        openai_api_key=settings.openai_api_key,
+        chat_model=settings.openai_chat_model,
+    )
+    return {
+        **state,
+        "answer": answer,
+        "error": state.get("error"),
+        "should_fallback": True,
+    }
+
+
+def build_rag_graph(settings: Settings, top_k: int = 5):
+    """Build a compiled LangGraph for retrieval and answer generation."""
+
+    graph = StateGraph(RagGraphState)
+
+    graph.add_node("retrieve", lambda state: _retrieve_node(state, settings, top_k))
+    graph.add_node("generate", lambda state: _generate_node(state, settings))
+    graph.add_node("fallback", lambda state: _fallback_node(state, settings))
+
+    graph.add_edge(START, "retrieve")
+
+    def _route_after_retrieve(state: RagGraphState) -> str:
+        if state.get("should_fallback"):
+            return "fallback"
+        return "generate"
+
+    graph.add_conditional_edges("retrieve", _route_after_retrieve, {"generate": "generate", "fallback": "fallback"})
+    graph.add_edge("generate", END)
+    graph.add_edge("fallback", END)
+
+    return graph.compile()
+
+
+def run_rag_graph(settings: Settings, question: str, top_k: int = 5) -> RagGraphState:
+    """Execute the compiled LangGraph for a single question."""
+
+    graph = build_rag_graph(settings, top_k=top_k)
+    initial_state: RagGraphState = {
+        "question": question,
+        "retrieved_chunks": [],
+        "retrieval_summary": None,
+        "answer": None,
+        "error": None,
+        "should_fallback": False,
+    }
+    return graph.invoke(initial_state)

@@ -7,8 +7,8 @@ from typing import Iterable
 import streamlit as st
 
 from portfolio_research_copilot.config import get_settings
+from portfolio_research_copilot.graph import run_rag_graph
 from portfolio_research_copilot.ingestion import ingest_documents
-from portfolio_research_copilot.rag import answer_question
 from portfolio_research_copilot.vectorstore import (
     build_pinecone_status,
     index_documents,
@@ -69,6 +69,8 @@ def run_app() -> None:
         st.session_state.rag_answer = None
     if "rag_error" not in st.session_state:
         st.session_state.rag_error = None
+    if "graph_state" not in st.session_state:
+        st.session_state.graph_state = None
 
     st.title("Research Copilot")
     st.caption("MVP de asistencia para documentos con base lista para RAG, Pinecone y LangGraph.")
@@ -157,32 +159,28 @@ def run_app() -> None:
                 )
             else:
                 try:
-                    retrieved_chunks, retrieval_summary = retrieve_documents(
-                        prompt,
-                        pinecone_api_key=settings.pinecone_api_key,
-                        openai_api_key=settings.openai_api_key,
-                        index_name=settings.pinecone_index,
-                        namespace=settings.pinecone_namespace,
-                        embedding_model=settings.openai_embedding_model,
-                        top_k=5,
-                    )
+                    graph_state = run_rag_graph(settings, prompt, top_k=5)
+                    st.session_state.graph_state = graph_state
+                    retrieved_chunks = graph_state.get("retrieved_chunks", [])
+                    retrieval_summary = graph_state.get("retrieval_summary")
+                    answer = graph_state.get("answer")
+                    error = graph_state.get("error")
                     st.session_state.retrieval_results = retrieved_chunks
                     st.session_state.retrieval_summary = retrieval_summary
-                    answer = answer_question(
-                        prompt,
-                        retrieved_chunks,
-                        openai_api_key=settings.openai_api_key,
-                        chat_model=settings.openai_chat_model,
-                    )
                     st.session_state.rag_answer = answer
-                    assistant_message = answer.answer
-                    if answer.sources:
-                        source_lines = ["", "Fuentes:"]
-                        for source in answer.sources:
-                            source_lines.append(
-                                f"[{source.number}] {source.source_name} | página {source.page_number} | score {source.score:.4f}"
-                            )
-                        assistant_message = f"{answer.answer}\n\n" + "\n".join(source_lines)
+                    st.session_state.rag_error = error
+
+                    if answer is None:
+                        assistant_message = error or "No pude generar una respuesta."
+                    else:
+                        assistant_message = answer.answer
+                        if answer.sources:
+                            source_lines = ["", "Fuentes:"]
+                            for source in answer.sources:
+                                source_lines.append(
+                                    f"[{source.number}] {source.source_name} | página {source.page_number} | score {source.score:.4f}"
+                                )
+                            assistant_message = f"{answer.answer}\n\n" + "\n".join(source_lines)
                     st.session_state.messages.append(
                         {
                             "role": "assistant",
@@ -318,6 +316,13 @@ def run_app() -> None:
                         f"[{source.number}] {source.source_name} | página {source.page_number} | score {source.score:.4f}"
                     )
             st.caption(f"Modelo: {rag_answer.model}")
+
+        if st.session_state.graph_state is not None:
+            st.divider()
+            st.subheader("LangGraph")
+            st.write(f"Fallback activado: `{st.session_state.graph_state.get('should_fallback', False)}`")
+            if st.session_state.graph_state.get("error"):
+                st.write(f"Error del grafo: `{st.session_state.graph_state.get('error')}`")
 
         if pinecone_status.configured:
             st.success(
