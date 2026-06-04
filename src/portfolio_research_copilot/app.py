@@ -8,7 +8,7 @@ import streamlit as st
 
 from portfolio_research_copilot.config import get_settings
 from portfolio_research_copilot.ingestion import ingest_documents
-from portfolio_research_copilot.vectorstore import build_pinecone_status
+from portfolio_research_copilot.vectorstore import build_pinecone_status, index_documents
 
 
 def _file_names(files: Iterable[object]) -> list[str]:
@@ -21,6 +21,9 @@ def run_app() -> None:
         index_name=settings.pinecone_index,
         namespace=settings.pinecone_namespace,
         api_key=settings.pinecone_api_key,
+        metric=settings.pinecone_metric,
+        cloud=settings.pinecone_cloud,
+        region=settings.pinecone_region,
     )
 
     st.set_page_config(
@@ -45,6 +48,10 @@ def run_app() -> None:
         st.session_state.ingestion_summary = None
     if "ingestion_error" not in st.session_state:
         st.session_state.ingestion_error = None
+    if "indexing_summary" not in st.session_state:
+        st.session_state.indexing_summary = None
+    if "indexing_error" not in st.session_state:
+        st.session_state.indexing_error = None
 
     st.title("Research Copilot")
     st.caption("MVP de asistencia para documentos con base lista para RAG, Pinecone y LangGraph.")
@@ -56,6 +63,7 @@ def run_app() -> None:
         st.subheader("Configuración")
         st.write(f"Index: `{settings.pinecone_index}`")
         st.write(f"Namespace: `{settings.pinecone_namespace}`")
+        st.write(f"Embeddings: `{settings.openai_embedding_model}`")
         st.write(f"Pinecone configurado: `{pinecone_status.configured}`")
         st.write(f"LangSmith tracing: `{settings.langsmith_tracing}`")
         st.divider()
@@ -67,17 +75,40 @@ def run_app() -> None:
         if uploaded:
             st.session_state.uploaded_files = _file_names(uploaded)
 
-        process_clicked = st.button("Procesar documentos", type="primary", use_container_width=True)
+        process_clicked = st.button("Procesar e indexar documentos", type="primary", use_container_width=True)
         if process_clicked:
             if not uploaded:
                 st.session_state.ingestion_error = "Primero subí al menos un documento."
                 st.session_state.ingestion_summary = None
                 st.session_state.ingested_documents = []
+                st.session_state.indexing_summary = None
             else:
+                st.session_state.ingestion_error = None
+                st.session_state.indexing_error = None
                 documents, summary = ingest_documents(uploaded)
                 st.session_state.ingested_documents = documents
                 st.session_state.ingestion_summary = summary
-                st.session_state.ingestion_error = None
+
+                if documents:
+                    try:
+                        indexing_summary = index_documents(
+                            documents,
+                            pinecone_api_key=settings.pinecone_api_key,
+                            openai_api_key=settings.openai_api_key,
+                            index_name=settings.pinecone_index,
+                            namespace=settings.pinecone_namespace,
+                            embedding_model=settings.openai_embedding_model,
+                            metric=settings.pinecone_metric,
+                            cloud=settings.pinecone_cloud,
+                            region=settings.pinecone_region,
+                        )
+                        st.session_state.indexing_summary = indexing_summary
+                    except Exception as exc:
+                        st.session_state.indexing_summary = None
+                        st.session_state.indexing_error = str(exc)
+                else:
+                    st.session_state.indexing_summary = None
+                    st.session_state.indexing_error = "No se generaron chunks para indexar."
 
         st.subheader("Documentos cargados")
         if st.session_state.uploaded_files:
@@ -112,6 +143,9 @@ def run_app() -> None:
         if st.session_state.ingestion_error:
             st.error(st.session_state.ingestion_error)
 
+        if st.session_state.indexing_error:
+            st.error(st.session_state.indexing_error)
+
         summary = st.session_state.ingestion_summary
         if summary is not None:
             st.metric("Archivos procesados", summary.files_processed)
@@ -138,6 +172,18 @@ def run_app() -> None:
                     )
         else:
             st.info("Procesá documentos para ver métricas e iniciar la preparación del índice.")
+
+        indexing_summary = st.session_state.indexing_summary
+        if indexing_summary is not None:
+            st.divider()
+            st.subheader("Indexado Pinecone")
+            st.metric("Vectores subidos", indexing_summary.vectors_upserted)
+            st.metric("Batches", indexing_summary.batches)
+            st.write(f"Índice: `{indexing_summary.index_name}`")
+            st.write(f"Namespace: `{indexing_summary.namespace}`")
+            st.write(f"Embeddings: `{indexing_summary.embedding_model}`")
+            st.write(f"Dimensión: `{indexing_summary.dimension}`")
+            st.write(f"Índice creado ahora: `{indexing_summary.created_index}`")
 
         if pinecone_status.configured:
             st.success(
