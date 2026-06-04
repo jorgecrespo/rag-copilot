@@ -40,6 +40,28 @@ class IndexingSummary:
     created_index: bool
 
 
+@dataclass(frozen=True)
+class RetrievedChunk:
+    """A single result returned from Pinecone retrieval."""
+
+    chunk_id: str
+    score: float
+    text: str
+    metadata: dict[str, object]
+
+
+@dataclass(frozen=True)
+class RetrievalSummary:
+    """Summary for a retrieval run."""
+
+    query: str
+    top_k: int
+    matches_found: int
+    index_name: str
+    namespace: str
+    embedding_model: str
+
+
 def build_pinecone_status(index_name: str, namespace: str, api_key: str | None, metric: str, cloud: str, region: str) -> PineconeStatus:
     return PineconeStatus(
         configured=bool(api_key),
@@ -178,3 +200,76 @@ def index_documents(
         vectors_upserted=vectors_upserted,
         created_index=created_index,
     )
+
+
+def _match_value(match: object, key: str, default: object = None) -> object:
+    if isinstance(match, dict):
+        return match.get(key, default)
+    return getattr(match, key, default)
+
+
+def retrieve_documents(
+    query: str,
+    *,
+    pinecone_api_key: str | None,
+    openai_api_key: str | None,
+    index_name: str,
+    namespace: str,
+    embedding_model: str,
+    top_k: int = 5,
+) -> tuple[list[RetrievedChunk], RetrievalSummary]:
+    """Embed a query and retrieve the most relevant chunks from Pinecone."""
+
+    if not pinecone_api_key:
+        raise RuntimeError("PINECONE_API_KEY is required to retrieve documents.")
+    if not openai_api_key:
+        raise RuntimeError("OPENAI_API_KEY is required to embed the query.")
+    if not query.strip():
+        raise ValueError("Query cannot be empty.")
+    if top_k <= 0:
+        raise ValueError("top_k must be greater than zero.")
+
+    embeddings = OpenAIEmbeddings(model=embedding_model)
+    query_vector = embeddings.embed_query(query)
+
+    pinecone_client = Pinecone(api_key=pinecone_api_key)
+    index = pinecone_client.Index(index_name)
+    response = index.query(
+        vector=query_vector,
+        top_k=top_k,
+        namespace=namespace,
+        include_metadata=True,
+    )
+
+    matches = getattr(response, "matches", None)
+    if matches is None and isinstance(response, dict):
+        matches = response.get("matches", [])
+
+    retrieved: list[RetrievedChunk] = []
+    for idx, match in enumerate(matches or [], start=1):
+        metadata = _match_value(match, "metadata", {}) or {}
+        text = str(metadata.get("text", "")).strip()
+        chunk_id = str(_match_value(match, "id", f"match-{idx}"))
+        score_value = _match_value(match, "score", 0.0)
+        try:
+            score = float(score_value)
+        except (TypeError, ValueError):
+            score = 0.0
+        retrieved.append(
+            RetrievedChunk(
+                chunk_id=chunk_id,
+                score=score,
+                text=text,
+                metadata=dict(metadata),
+            )
+        )
+
+    summary = RetrievalSummary(
+        query=query,
+        top_k=top_k,
+        matches_found=len(retrieved),
+        index_name=index_name,
+        namespace=namespace,
+        embedding_model=embedding_model,
+    )
+    return retrieved, summary

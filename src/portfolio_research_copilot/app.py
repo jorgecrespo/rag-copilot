@@ -8,7 +8,11 @@ import streamlit as st
 
 from portfolio_research_copilot.config import get_settings
 from portfolio_research_copilot.ingestion import ingest_documents
-from portfolio_research_copilot.vectorstore import build_pinecone_status, index_documents
+from portfolio_research_copilot.vectorstore import (
+    build_pinecone_status,
+    index_documents,
+    retrieve_documents,
+)
 
 
 def _file_names(files: Iterable[object]) -> list[str]:
@@ -52,6 +56,14 @@ def run_app() -> None:
         st.session_state.indexing_summary = None
     if "indexing_error" not in st.session_state:
         st.session_state.indexing_error = None
+    if "retrieval_query" not in st.session_state:
+        st.session_state.retrieval_query = ""
+    if "retrieval_results" not in st.session_state:
+        st.session_state.retrieval_results = []
+    if "retrieval_summary" not in st.session_state:
+        st.session_state.retrieval_summary = None
+    if "retrieval_error" not in st.session_state:
+        st.session_state.retrieval_error = None
 
     st.title("Research Copilot")
     st.caption("MVP de asistencia para documentos con base lista para RAG, Pinecone y LangGraph.")
@@ -184,6 +196,61 @@ def run_app() -> None:
             st.write(f"Embeddings: `{indexing_summary.embedding_model}`")
             st.write(f"Dimensión: `{indexing_summary.dimension}`")
             st.write(f"Índice creado ahora: `{indexing_summary.created_index}`")
+
+        st.divider()
+        st.subheader("Búsqueda semántica")
+        st.text_input(
+            "Consulta de prueba",
+            key="retrieval_query",
+            placeholder="Ej: ¿de qué trata el documento?",
+        )
+        search_clicked = st.button("Buscar chunks", use_container_width=True)
+        if search_clicked:
+            if not st.session_state.retrieval_query.strip():
+                st.session_state.retrieval_error = "Escribí una consulta antes de buscar."
+                st.session_state.retrieval_results = []
+                st.session_state.retrieval_summary = None
+            elif not pinecone_status.configured:
+                st.session_state.retrieval_error = "Falta configurar PINECONE_API_KEY para buscar."
+                st.session_state.retrieval_results = []
+                st.session_state.retrieval_summary = None
+            else:
+                try:
+                    results, retrieval_summary = retrieve_documents(
+                        st.session_state.retrieval_query,
+                        pinecone_api_key=settings.pinecone_api_key,
+                        openai_api_key=settings.openai_api_key,
+                        index_name=settings.pinecone_index,
+                        namespace=settings.pinecone_namespace,
+                        embedding_model=settings.openai_embedding_model,
+                        top_k=5,
+                    )
+                    st.session_state.retrieval_results = results
+                    st.session_state.retrieval_summary = retrieval_summary
+                    st.session_state.retrieval_error = None
+                except Exception as exc:
+                    st.session_state.retrieval_results = []
+                    st.session_state.retrieval_summary = None
+                    st.session_state.retrieval_error = str(exc)
+
+        if st.session_state.retrieval_error:
+            st.error(st.session_state.retrieval_error)
+
+        retrieval_summary = st.session_state.retrieval_summary
+        if retrieval_summary is not None:
+            st.metric("Resultados encontrados", retrieval_summary.matches_found)
+            st.write(f"Consulta: `{retrieval_summary.query}`")
+            st.write(f"Top-k: `{retrieval_summary.top_k}`")
+
+            if st.session_state.retrieval_results:
+                st.write("**Chunks recuperados**")
+                for result in st.session_state.retrieval_results:
+                    source_name = result.metadata.get("source_name", "documento")
+                    page_number = result.metadata.get("page_number", result.metadata.get("page", "-"))
+                    st.markdown(
+                        f"- **Score:** `{result.score:.4f}` | **Fuente:** `{source_name}` | **Página:** `{page_number}`"
+                    )
+                    st.caption(result.text[:300] if result.text else "Sin texto recuperado.")
 
         if pinecone_status.configured:
             st.success(
