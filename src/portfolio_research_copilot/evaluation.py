@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from statistics import fmean
 
 from portfolio_research_copilot.config import Settings
 from portfolio_research_copilot.rag import RagAnswer, answer_question
 from portfolio_research_copilot.reranker import rerank_documents, reranked_to_retrieved_chunks
 from portfolio_research_copilot.vectorstore import retrieve_documents
+from langsmith import traceable
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,16 @@ def _score_answer(answer: RagAnswer, expected_keywords: tuple[str, ...], label: 
     )
 
 
+@traceable(
+    name="evaluation.baseline_answer",
+    run_type="chain",
+    process_outputs=lambda answer: {
+        "question": answer.question,
+        "model": answer.model,
+        "answer_excerpt": answer.answer[:250],
+        "source_count": len(answer.sources),
+    },
+)
 def _baseline_answer(
     question: str,
     *,
@@ -166,6 +177,16 @@ def _baseline_answer(
     )
 
 
+@traceable(
+    name="evaluation.reranked_answer",
+    run_type="chain",
+    process_outputs=lambda answer: {
+        "question": answer.question,
+        "model": answer.model,
+        "answer_excerpt": answer.answer[:250],
+        "source_count": len(answer.sources),
+    },
+)
 def _reranked_answer(
     question: str,
     *,
@@ -197,6 +218,14 @@ def _reranked_answer(
     )
 
 
+@traceable(
+    name="evaluation.run",
+    run_type="chain",
+    process_outputs=lambda result: {
+        "summary": asdict(result[1]),
+        "cases": len(result[0]),
+    },
+)
 def run_evaluation(
     cases: list[EvaluationCase],
     *,

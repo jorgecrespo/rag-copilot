@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 import os
 
 from langchain_core.output_parsers import StrOutputParser
 from langchain_core.prompts import ChatPromptTemplate
 from langchain_openai import ChatOpenAI
+from langsmith import traceable
 
 from portfolio_research_copilot.vectorstore import RetrievedChunk
 
@@ -50,6 +51,17 @@ def _format_source_block(source: AnswerSource) -> str:
     )
 
 
+@traceable(
+    name="rag.answer_question",
+    run_type="chain",
+    process_outputs=lambda answer: {
+        "question": answer.question,
+        "answer": answer.answer,
+        "model": answer.model,
+        "source_count": len(answer.sources),
+        "sources": [asdict(source) for source in answer.sources[:5]],
+    },
+)
 def answer_question(
     question: str,
     retrieved_chunks: list[RetrievedChunk],

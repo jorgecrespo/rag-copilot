@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from uuid import uuid4
@@ -11,6 +11,7 @@ from typing import Iterable
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
+from langsmith import traceable
 
 
 DEFAULT_CHUNK_SIZE = 1000
@@ -47,6 +48,37 @@ def _uploaded_file_bytes(uploaded_file: object) -> bytes:
     raise TypeError("Unsupported uploaded file object")
 
 
+def _trace_uploaded_file_inputs(inputs: object) -> dict[str, object]:
+    uploaded_file = inputs
+    temp_dir = None
+    if isinstance(inputs, dict):
+        uploaded_file = inputs.get("uploaded_file", uploaded_file)
+        temp_dir = inputs.get("temp_dir")
+    elif isinstance(inputs, (list, tuple)):
+        if inputs:
+            uploaded_file = inputs[0]
+        if len(inputs) > 1:
+            temp_dir = inputs[1]
+
+    return {
+        "file_name": _uploaded_file_name(uploaded_file),
+        "temp_dir": str(temp_dir) if temp_dir is not None else None,
+    }
+
+
+def _trace_ingest_inputs(inputs: object) -> dict[str, object]:
+    uploaded_files = inputs
+    if isinstance(inputs, dict):
+        uploaded_files = inputs.get("uploaded_files", uploaded_files)
+
+    try:
+        file_names = [_uploaded_file_name(uploaded_file) for uploaded_file in uploaded_files]
+    except TypeError:
+        file_names = [_uploaded_file_name(uploaded_files)]
+
+    return {"files": file_names}
+
+
 def _file_suffix(name: str) -> str:
     return Path(name).suffix.lower().lstrip(".")
 
@@ -58,6 +90,12 @@ def _write_uploaded_file(temp_dir: Path, uploaded_file: object) -> Path:
     return file_path
 
 
+@traceable(
+    name="ingestion.load_file",
+    run_type="tool",
+    process_inputs=_trace_uploaded_file_inputs,
+    process_outputs=lambda documents: {"chunks_created": len(documents)},
+)
 def _load_documents_for_file(uploaded_file: object, temp_dir: Path) -> list[Document]:
     file_name = _uploaded_file_name(uploaded_file)
     file_type = _file_suffix(file_name)
@@ -98,6 +136,12 @@ def _load_documents_for_file(uploaded_file: object, temp_dir: Path) -> list[Docu
     return split_documents
 
 
+@traceable(
+    name="ingestion.run",
+    run_type="chain",
+    process_inputs=_trace_ingest_inputs,
+    process_outputs=lambda result: {"documents": len(result[0]), "summary": asdict(result[1])},
+)
 def ingest_documents(uploaded_files: Iterable[object]) -> tuple[list[Document], IngestionSummary]:
     """Load all uploaded files and return LangChain documents plus a summary."""
 

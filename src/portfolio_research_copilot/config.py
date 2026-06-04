@@ -42,5 +42,8 @@ def get_settings() -> Settings:
         pinecone_region=os.getenv("PINECONE_REGION", "us-east-1"),
         langsmith_api_key=os.getenv("LANGSMITH_API_KEY"),
         langsmith_project=os.getenv("LANGSMITH_PROJECT", "research-copilot"),
-        langsmith_tracing=os.getenv("LANGSMITH_TRACING", "false").lower() == "true",
+        langsmith_tracing=(
+            os.getenv("LANGSMITH_TRACING_V2", os.getenv("LANGSMITH_TRACING", "false")).lower()
+            == "true"
+        ),
     )

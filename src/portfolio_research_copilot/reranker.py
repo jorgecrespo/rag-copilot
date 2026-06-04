@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from functools import lru_cache
 
 from sentence_transformers import CrossEncoder
+from langsmith import traceable
 
 from portfolio_research_copilot.vectorstore import RetrievedChunk
 
@@ -45,6 +46,29 @@ def _as_float_list(values: object) -> list[float]:
     return [float(value) for value in values]
 
 
+@traceable(
+    name="reranker.rerank_documents",
+    run_type="tool",
+    process_outputs=lambda result: {
+        "reranked_chunks": [
+            {
+                "chunk_id": chunk.chunk_id,
+                "retrieval_score": chunk.retrieval_score,
+                "rerank_score": chunk.rerank_score,
+                "source_name": chunk.metadata.get("source_name", "documento"),
+                "page_number": chunk.metadata.get("page_number", chunk.metadata.get("page", "-")),
+            }
+            for chunk in result[0][:5]
+        ],
+        "summary": {
+            "query": result[1].query,
+            "candidates_seen": result[1].candidates_seen,
+            "top_n": result[1].top_n,
+            "model_name": result[1].model_name,
+            "selected": result[1].selected,
+        },
+    },
+)
 def rerank_documents(
     query: str,
     retrieved_chunks: list[RetrievedChunk],

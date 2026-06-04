@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from hashlib import sha1
 from time import sleep
 from typing import Iterable
 
 from langchain_core.documents import Document
 from langchain_openai import OpenAIEmbeddings
+from langsmith import traceable
 from pinecone import Pinecone, ServerlessSpec
 
 
@@ -126,6 +127,11 @@ def _wait_for_index_ready(pinecone_client: Pinecone, index_name: str, timeout_se
     raise TimeoutError(f"Pinecone index {index_name!r} did not become ready in time")
 
 
+@traceable(
+    name="vectorstore.index_documents",
+    run_type="tool",
+    process_outputs=lambda summary: asdict(summary),
+)
 def index_documents(
     documents: list[Document],
     *,
@@ -208,6 +214,22 @@ def _match_value(match: object, key: str, default: object = None) -> object:
     return getattr(match, key, default)
 
 
+@traceable(
+    name="vectorstore.retrieve_documents",
+    run_type="tool",
+    process_outputs=lambda result: {
+        "retrieved_chunks": [
+            {
+                "chunk_id": chunk.chunk_id,
+                "score": chunk.score,
+                "source_name": chunk.metadata.get("source_name", "documento"),
+                "page_number": chunk.metadata.get("page_number", chunk.metadata.get("page", "-")),
+            }
+            for chunk in result[0][:5]
+        ],
+        "summary": asdict(result[1]),
+    },
+)
 def retrieve_documents(
     query: str,
     *,

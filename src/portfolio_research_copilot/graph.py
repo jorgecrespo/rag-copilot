@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
+from langsmith import traceable
 
 from portfolio_research_copilot.config import Settings
 from portfolio_research_copilot.rag import RagAnswer, answer_question
@@ -32,6 +33,7 @@ class RagGraphState(TypedDict, total=False):
     should_fallback: bool
 
 
+@traceable(name="rag_graph.retrieve", run_type="tool")
 def _retrieve_node(state: RagGraphState, settings: Settings, top_k: int) -> RagGraphState:
     question = state.get("question", "").strip()
     if not question:
@@ -80,6 +82,7 @@ def _retrieve_node(state: RagGraphState, settings: Settings, top_k: int) -> RagG
     }
 
 
+@traceable(name="rag_graph.rerank", run_type="tool")
 def _rerank_node(state: RagGraphState, settings: Settings, top_n: int) -> RagGraphState:
     question = state.get("question", "")
     retrieved_chunks = state.get("retrieved_chunks", [])
@@ -120,6 +123,7 @@ def _rerank_node(state: RagGraphState, settings: Settings, top_n: int) -> RagGra
     }
 
 
+@traceable(name="rag_graph.generate", run_type="chain")
 def _generate_node(state: RagGraphState, settings: Settings) -> RagGraphState:
     question = state.get("question", "")
     reranked_chunks = state.get("reranked_chunks", [])
@@ -147,6 +151,7 @@ def _generate_node(state: RagGraphState, settings: Settings) -> RagGraphState:
     }
 
 
+@traceable(name="rag_graph.fallback", run_type="chain")
 def _fallback_node(state: RagGraphState, settings: Settings) -> RagGraphState:
     question = state.get("question", "")
     answer = answer_question(
@@ -193,6 +198,7 @@ def build_rag_graph(settings: Settings, top_k: int = 10, top_n: int = 5):
     return graph.compile()
 
 
+@traceable(name="rag_graph.run", run_type="chain")
 def run_rag_graph(settings: Settings, question: str, top_k: int = 10, top_n: int = 5) -> RagGraphState:
     """Execute the compiled LangGraph for a single question."""
 

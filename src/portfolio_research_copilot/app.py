@@ -14,6 +14,7 @@ from portfolio_research_copilot.evaluation import (
 )
 from portfolio_research_copilot.graph import run_rag_graph
 from portfolio_research_copilot.ingestion import ingest_documents
+from portfolio_research_copilot.tracing import configure_langsmith
 from portfolio_research_copilot.vectorstore import (
     build_pinecone_status,
     index_documents,
@@ -27,6 +28,7 @@ def _file_names(files: Iterable[object]) -> list[str]:
 
 def run_app() -> None:
     settings = get_settings()
+    langsmith_tracing_enabled = configure_langsmith(settings)
     pinecone_status = build_pinecone_status(
         index_name=settings.pinecone_index,
         namespace=settings.pinecone_namespace,
@@ -98,7 +100,8 @@ def run_app() -> None:
         st.write(f"Embeddings: `{settings.openai_embedding_model}`")
         st.write(f"Reranker: `{settings.reranker_model}`")
         st.write(f"Pinecone configurado: `{pinecone_status.configured}`")
-        st.write(f"LangSmith tracing: `{settings.langsmith_tracing}`")
+        st.write(f"LangSmith project: `{settings.langsmith_project}`")
+        st.write(f"LangSmith tracing: `{langsmith_tracing_enabled}`")
         st.divider()
         uploaded = st.file_uploader(
             "Subir documentos",
