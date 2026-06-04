@@ -14,6 +14,7 @@ class Settings:
     openai_api_key: str | None
     openai_embedding_model: str
     openai_chat_model: str
+    reranker_model: str
     pinecone_api_key: str | None
     pinecone_index: str
     pinecone_namespace: str
@@ -32,6 +33,7 @@ def get_settings() -> Settings:
         openai_api_key=os.getenv("OPENAI_API_KEY"),
         openai_embedding_model=os.getenv("OPENAI_EMBEDDING_MODEL", "text-embedding-3-small"),
         openai_chat_model=os.getenv("OPENAI_CHAT_MODEL", "gpt-4o-mini"),
+        reranker_model=os.getenv("RERANKER_MODEL", "BAAI/bge-reranker-v2-m3"),
         pinecone_api_key=os.getenv("PINECONE_API_KEY"),
         pinecone_index=os.getenv("PINECONE_INDEX", "research-copilot"),
         pinecone_namespace=os.getenv("PINECONE_NAMESPACE", "default"),

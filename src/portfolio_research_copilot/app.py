@@ -83,6 +83,7 @@ def run_app() -> None:
         st.write(f"Index: `{settings.pinecone_index}`")
         st.write(f"Namespace: `{settings.pinecone_namespace}`")
         st.write(f"Embeddings: `{settings.openai_embedding_model}`")
+        st.write(f"Reranker: `{settings.reranker_model}`")
         st.write(f"Pinecone configurado: `{pinecone_status.configured}`")
         st.write(f"LangSmith tracing: `{settings.langsmith_tracing}`")
         st.divider()
@@ -159,10 +160,12 @@ def run_app() -> None:
                 )
             else:
                 try:
-                    graph_state = run_rag_graph(settings, prompt, top_k=5)
+                    graph_state = run_rag_graph(settings, prompt, top_k=10, top_n=5)
                     st.session_state.graph_state = graph_state
                     retrieved_chunks = graph_state.get("retrieved_chunks", [])
                     retrieval_summary = graph_state.get("retrieval_summary")
+                    reranked_chunks = graph_state.get("reranked_chunks", [])
+                    rerank_summary = graph_state.get("rerank_summary")
                     answer = graph_state.get("answer")
                     error = graph_state.get("error")
                     st.session_state.retrieval_results = retrieved_chunks
@@ -303,6 +306,24 @@ def run_app() -> None:
                         f"- **Score:** `{result.score:.4f}` | **Fuente:** `{source_name}` | **Página:** `{page_number}`"
                     )
                     st.caption(result.text[:300] if result.text else "Sin texto recuperado.")
+
+        rerank_summary = st.session_state.graph_state.get("rerank_summary") if st.session_state.graph_state else None
+        reranked_chunks = st.session_state.graph_state.get("reranked_chunks", []) if st.session_state.graph_state else []
+        if rerank_summary is not None:
+            st.divider()
+            st.subheader("Reranking")
+            st.metric("Candidatos vistos", rerank_summary.candidates_seen)
+            st.metric("Chunks finales", rerank_summary.selected)
+            st.write(f"Modelo: `{rerank_summary.model_name}`")
+            if reranked_chunks:
+                st.write("**Chunks rerankeados**")
+                for chunk in reranked_chunks:
+                    source_name = chunk.metadata.get("source_name", "documento")
+                    page_number = chunk.metadata.get("page_number", chunk.metadata.get("page", "-"))
+                    st.markdown(
+                        f"- **Retrieval:** `{chunk.retrieval_score:.4f}` | **Rerank:** `{chunk.rerank_score:.4f}` | **Fuente:** `{source_name}` | **Página:** `{page_number}`"
+                    )
+                    st.caption(chunk.text[:300] if chunk.text else "Sin texto recuperado.")
 
         rag_answer = st.session_state.rag_answer
         if rag_answer is not None:
