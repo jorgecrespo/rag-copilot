@@ -154,8 +154,8 @@ def index_documents(
     if not documents:
         raise ValueError("No documents were provided for indexing.")
 
-    embeddings = OpenAIEmbeddings(model=embedding_model)
-    dimension = len(embeddings.embed_query("dimension probe"))
+    embeddings = OpenAIEmbeddings(model=embedding_model, dimensions=512)
+    dimension = 512
 
     pinecone_client = Pinecone(api_key=pinecone_api_key)
     existing_indexes = _existing_index_names(pinecone_client)
@@ -251,7 +251,7 @@ def retrieve_documents(
     if top_k <= 0:
         raise ValueError("top_k must be greater than zero.")
 
-    embeddings = OpenAIEmbeddings(model=embedding_model)
+    embeddings = OpenAIEmbeddings(model=embedding_model, dimensions=512)
     query_vector = embeddings.embed_query(query)
 
     pinecone_client = Pinecone(api_key=pinecone_api_key)
